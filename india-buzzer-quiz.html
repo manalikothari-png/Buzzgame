@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bharat Buzzer</title>
+<meta name="claude:search" content="A multiplayer buzzer quiz about India: places, dances, food, festivals, arts and history. Players buzz from their own phones or share one screen, and a wrong answer passes to the next buzzer.">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Mukta:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff8ea;--fg:#123247;--card:#fff;--blue:#0b5f80;--gold:#ffb000;--pink:#c2185b;--green:#187a46;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c2231;--fg:#fdf1d6;--card:#14364b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0c2231;--fg:#fdf1d6;--card:#14364b;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.45 Mukta,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}h1,h2{font-family:'Baloo 2',sans-serif;line-height:1.2}h1{font-size:2.4rem;margin:.2em 0;border-bottom:8px dotted var(--gold)}
+button,input{font:700 1rem Mukta,sans-serif;border:2px solid var(--blue);border-radius:10px;padding:10px 16px;background:var(--card);color:var(--fg);margin:4px 4px 4px 0}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.wide{display:block;width:100%;text-align:left}
+.bad{text-decoration:line-through;border-color:var(--pink)}.good{background:var(--green);color:#fff;opacity:1!important}
+.buzz{background:var(--pink);color:#fff;border:6px solid var(--gold);border-radius:50%;width:110px;height:110px;font:800 1.1rem 'Baloo 2',sans-serif;touch-action:manipulation;overflow:hidden}
+.big{width:200px;height:200px;font-size:2rem;display:block;margin:12px auto}.turn{background:var(--gold);color:#123247;padding:8px 14px;border-radius:10px;font-weight:700}
+button{min-height:48px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+@media(min-width:700px){body{font-size:21px}main{max-width:960px}.buzz{width:150px;height:150px}.big{width:240px;height:240px}}
+</style></head><body><main><h1>Bharat Buzzer</h1><div id="app">Loading…</div></main>
+<script>
+const C=['Identify the place','Dance','Food','Festivals','Art and craft','History'];
+// category, question, correct answer, three wrong answers
+const Q=`0|A white marble mausoleum on the Yamuna, built by Shah Jahan|Agra|Delhi|Jaipur|Lucknow
+0|The Golden Temple and its sacred pool are here|Amritsar|Patiala|Ludhiana|Anandpur Sahib
+0|A stone chariot stands among the ruins of the Vijayanagara capital|Hampi|Madurai|Badami|Thanjavur
+0|A lake with floating islands called phumdis|Loktak Lake, Manipur|Chilika Lake, Odisha|Dal Lake, Kashmir|Vembanad Lake, Kerala
+0|The Sun Temple shaped like a giant chariot|Konark|Modhera|Puri|Khajuraho
+0|A vast white salt desert in western India|Rann of Kutch|Thar at Jaisalmer|Spiti Valley|Sambhar Lake
+1|Kathakali comes from which state?|Kerala|Karnataka|Tamil Nadu|Goa
+1|Bihu is the folk dance of|Assam|Tripura|Sikkim|Bihar
+1|Ghoomar is most associated with|Rajasthan|Gujarat|Haryana|Punjab
+1|Lavani is a dance of|Maharashtra|Madhya Pradesh|Telangana|Odisha
+1|Which classical dance began in Tamil Nadu?|Bharatanatyam|Kuchipudi|Odissi|Kathak
+1|Cheraw, danced between moving bamboo poles, is from|Mizoram|Nagaland|Meghalaya|Arunachal Pradesh
+2|Litti chokha is a speciality of|Bihar|Punjab|Goa|Kerala
+2|Dhokla comes from|Gujarat|Rajasthan|Karnataka|Assam
+2|Rogan josh is a famous dish of|Kashmir|Hyderabad|Lucknow|Goa
+2|Bebinca, a layered dessert, is from|Goa|Puducherry|Kerala|West Bengal
+2|Dal baati churma belongs to|Rajasthan|Himachal Pradesh|Odisha|Tripura
+2|Mysore pak was created in|Karnataka|Andhra Pradesh|Tamil Nadu|Telangana
+3|Onam is the harvest festival of|Kerala|Tamil Nadu|Manipur|Gujarat
+3|The Hornbill Festival is held in|Nagaland|Mizoram|Sikkim|Assam
+3|Which city is famous for its grand Dasara procession?|Mysuru|Kullu|Kolkata|Varanasi
+3|Hemis Festival is celebrated in|Ladakh|Arunachal Pradesh|Uttarakhand|Sikkim
+4|Madhubani painting comes from|Bihar|Odisha|West Bengal|Jharkhand
+4|Warli art is from|Maharashtra|Chhattisgarh|Rajasthan|Tripura
+4|Pashmina shawls are most famous from|Kashmir|Punjab|Nagaland|Gujarat
+4|Kanjeevaram silk sarees come from|Tamil Nadu|Uttar Pradesh|Assam|Karnataka
+5|The Dandi March was made to protest the tax on|Salt|Cloth|Land|Indigo
+5|Which ruler embraced Buddhism after the Kalinga war?|Ashoka|Chandragupta Maurya|Harsha|Akbar
+5|The ancient university of Nalanda was in present-day|Bihar|Uttar Pradesh|Madhya Pradesh|West Bengal
+5|The Charminar was built in|Hyderabad|Aurangabad|Bijapur|Ahmedabad`.split('\n').map(l=>l.split('|'));
+const app=document.getElementById('app'),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let db=null,me=null,owner=false,mode='',P=[],S=null,seen={},msg='',joined='',chain=Promise.resolve();
+const fail=()=>{msg='Couldn’t save. Check your connection and that you have permission to play.';render()};
+function push(){render();if(mode=='host'){const v=JSON.parse(JSON.stringify(S));chain=chain.then(()=>db.doc('game/state').set(v)).catch(fail)}}
+function ask(cat){let pool=Q.map((q,i)=>i).filter(i=>(cat<0||Q[i][0]==cat)&&!S.used.includes(i));
+ if(!pool.length){msg='No questions left in that category.';return render()}
+ const qi=pool[Math.random()*pool.length|0];Object.assign(S,{n:Date.now(),qi,ord:[0,1,2,3].sort(()=>Math.random()-.5),wrong:[],tried:[],done:false});S.used.push(qi);msg='';seen[S.n]=performance.now();push()}
+const queue=()=>S&&S.n?P.filter(p=>p.n===S.n&&!S.tried.includes(p.id)).sort((a,b)=>a.ms-b.ms):[];
+const nameOf=id=>(P.find(p=>p.id===id)||{}).name||'Player';
+function buzz(id){const p=P.find(p=>p.id===id);if(!S.n||S.done||!p||p.n===S.n)return;p.n=S.n;p.ms=Math.round(performance.now()-seen[S.n]);
+ if(mode=='join')db.doc('players/'+me).set({name:p.name,n:p.n,ms:p.ms}).catch(fail);render()}
+function pick(i){const p=queue()[0];if(!p)return;
+ if(S.ord[i]==0){S.scores[p.id]=(S.scores[p.id]||0)+10;S.done=true;msg=p.name+' got it. 10 points!'}
+ else{S.wrong.push(i);S.tried.push(p.id);msg=p.name+' is wrong.';if(S.wrong.length>2||P.every(x=>S.tried.includes(x.id)))S.done=true}push()}
+const awake=()=>{if(mode&&navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)awake()});
+function start(m){mode=m;awake();S={n:0,used:[],scores:{},wrong:[],tried:[]};msg='';
+ if(m=='local')P=[];
+ else{db.collection('players').onSnapshot(s=>{P=s.docs.map(d=>({id:d.id,...d.data()}));render()},fail)}
+ if(m=='join'){db.doc('game/state').onSnapshot(s=>{if(!s.exists)return;S=JSON.parse(JSON.stringify(s.data()));if(!seen[S.n])seen[S.n]=performance.now();render()},fail)}
+ else if(m=='host')db.doc('game/state').get().then(s=>{if(s.exists)S=JSON.parse(JSON.stringify(s.data()));push()}).catch(fail);render()}
+function add(){const i=document.getElementById('nm'),v=i.value.trim().slice(0,20);if(!v)return;
+ if(mode=='local'){P.push({id:'p'+P.length,name:v});render()}
+ else db.doc('players/'+me).set({name:v,n:0,ms:0}).then(()=>{joined=v;start('join')}).catch(fail)}
+const nameForm=label=>`<input id="nm" maxlength="20" placeholder="Player name" aria-label="Player name"><button data-a="add">${label}</button>`;
+function render(){
+ if(!mode){app.innerHTML=`<p>First to buzz answers first. Get it wrong and the next buzzer gets a chance.</p>${db&&me?(owner?'<button data-a="host">Host: friends use their phones</button>':'<button data-a="enter">Join the game on my phone</button>'):''}<button data-a="local">Play on this one screen</button>`;return}
+ if(mode=='enter'){app.innerHTML=nameForm('Join game')+`<p>${esc(msg)}</p>`;return}
+ const old=document.getElementById('nm'),typed=old?old.value:'',focus=old&&document.activeElement===old;
+ const host=mode!='join',order=queue(),first=order[0];let h='';
+ const cats=host&&(!S.n||S.done)?`<p>Choose a category for the next question:</p><button data-a="ask" data-v="-1">Any</button>${C.map((c,i)=>`<button data-a="ask" data-v="${i}">${c}</button>`).join('')}`:'';
+ if(S.n){const q=Q[S.qi];h+=`<p>${C[q[0]]}</p><h2>${q[1]}</h2>`+S.ord.map((o,i)=>`<button class="wide ${S.wrong.includes(i)?'bad':''} ${S.done&&o==0?'good':''}" data-a="pick" data-v="${i}" ${!host||!first||S.done||S.wrong.includes(i)?'disabled':''}>${q[2+o]}</button>`).join('');
+  if(!S.done)h+=first?`<p class="turn">${esc(first.name)}, your answer?${order[1]?' Next: '+order.slice(1).map(p=>esc(p.name)).join(', '):''}</p>`:'<p class="turn">Buzz now!</p>';
+  if(host&&!S.done)h+='<button data-a="reveal">Nobody knows, show answer</button>'}
+ else if(!host)h+='<p>You’re in. Waiting for the host’s question.</p>';
+ h+=cats;h+=`<p role="status">${esc(msg)}</p>`;
+ if(mode=='join'){const p=P.find(p=>p.id===me);if(!p)h+='<p>The host removed you. Reload to rejoin.</p>';else h+=`<button class="buzz big" data-b="${esc(me)}" ${!S.n||S.done||p.n===S.n?'disabled':''}>BUZZ</button>`}
+ if(mode=='local')h+=P.map((p,i)=>`<button class="buzz" data-b="${p.id}" ${!S.n||S.done||p.n===S.n?'disabled':''}>${esc(p.name)}${i<9?'<br>key '+(i+1):''}</button>`).join('')+'<div>'+nameForm('Add player')+'</div>';
+ h+='<h2>Scores</h2>'+(P.length?[...P].sort((a,b)=>(S.scores[b.id]||0)-(S.scores[a.id]||0)).map(p=>`<div>${esc(p.name)}: <b>${S.scores[p.id]||0}</b>${mode=='host'?` <button data-a="kick" data-v="${esc(p.id)}" aria-label="Remove player">×</button>`:''}</div>`).join(''):'<p>No players yet.</p>');
+ app.innerHTML=h;const nm=document.getElementById('nm');if(nm){nm.value=typed;if(focus)nm.focus()}}
+app.addEventListener('pointerdown',e=>{const b=e.target.closest('[data-b]');if(b&&!b.disabled)buzz(b.dataset.b)});
+app.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
+ if(b.dataset.b){if(e.detail===0)buzz(b.dataset.b)}
+ else if(a=='host'||a=='local')start(a);else if(a=='enter'){mode='enter';render()}else if(a=='add')add();
+ else if(a=='ask')ask(+v);else if(a=='pick')pick(+v);else if(a=='reveal'){S.done=true;msg='';push()}else if(a=='kick')db.doc('players/'+v).delete().catch(fail)});
+addEventListener('keydown',e=>{if(e.target.id=='nm'){if(e.key=='Enter'){add();const i=document.getElementById('nm');if(i&&mode=='local')i.value=''}return}
+ if(mode=='local'&&P[e.key-1]&&!e.repeat)buzz(P[e.key-1].id)});
+render();
+(async()=>{if(!window.claude)return;const d=await claude.use('db'),u=await claude.use('user');if(d&&u){me=await u.id();owner=await u.isOwner();db=d}if(!mode)render()})();
+</script></body></html>
