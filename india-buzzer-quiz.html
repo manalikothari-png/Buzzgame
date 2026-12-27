@@ -50,51 +50,72 @@ const Q=`0|A white marble mausoleum on the Yamuna, built by Shah Jahan|Agra|Delh
 5|The ancient university of Nalanda was in present-day|Bihar|Uttar Pradesh|Madhya Pradesh|West Bengal
 5|The Charminar was built in|Hyderabad|Aurangabad|Bijapur|Ahmedabad`.split('\n').map(l=>l.split('|'));
 const app=document.getElementById('app'),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let db=null,me=null,owner=false,mode='',P=[],S=null,seen={},msg='',joined='',chain=Promise.resolve();
+let db=null,me=null,owner=false,mode='',P=[],S=null,seen={},msg='',chain=Promise.resolve(),watching=false,count=5,bonusNext=false,armed='',timer=0,began={};
 const fail=()=>{msg='Couldn’t save. Check your connection and that you have permission to play.';render()};
-function push(){render();if(mode=='host'){const v=JSON.parse(JSON.stringify(S));chain=chain.then(()=>db.doc('game/state').set(v)).catch(fail)}}
-function ask(cat){let pool=Q.map((q,i)=>i).filter(i=>(cat<0||Q[i][0]==cat)&&!S.used.includes(i));
- if(!pool.length){msg='No questions left in that category.';return render()}
- const qi=pool[Math.random()*pool.length|0];Object.assign(S,{n:Date.now(),qi,ord:[0,1,2,3].sort(()=>Math.random()-.5),wrong:[],tried:[],done:false});S.used.push(qi);msg='';seen[S.n]=performance.now();push()}
-const queue=()=>S&&S.n?P.filter(p=>p.n===S.n&&!S.tried.includes(p.id)).sort((a,b)=>a.ms-b.ms):[];
-const nameOf=id=>(P.find(p=>p.id===id)||{}).name||'Player';
-function buzz(id){const p=P.find(p=>p.id===id);if(!S.n||S.done||!p||p.n===S.n)return;p.n=S.n;p.ms=Math.round(performance.now()-seen[S.n]);
- if(mode=='join')db.doc('players/'+me).set({name:p.name,n:p.n,ms:p.ms}).catch(fail);render()}
-function pick(i){const p=queue()[0];if(!p)return;
- if(S.ord[i]==0){S.scores[p.id]=(S.scores[p.id]||0)+10;S.done=true;msg=p.name+' got it. 10 points!'}
- else{S.wrong.push(i);S.tried.push(p.id);msg=p.name+' is wrong.';if(S.wrong.length>2||P.every(x=>S.tried.includes(x.id)))S.done=true}push()}
-const awake=()=>{if(mode&&navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)awake()});
-function start(m){mode=m;awake();S={n:0,used:[],scores:{},wrong:[],tried:[]};msg='';
- if(m=='local')P=[];
- else{db.collection('players').onSnapshot(s=>{P=s.docs.map(d=>({id:d.id,...d.data()}));render()},fail)}
- if(m=='join'){db.doc('game/state').onSnapshot(s=>{if(!s.exists)return;S=JSON.parse(JSON.stringify(s.data()));if(!seen[S.n])seen[S.n]=performance.now();render()},fail)}
- else if(m=='host')db.doc('game/state').get().then(s=>{if(s.exists)S=JSON.parse(JSON.stringify(s.data()));push()}).catch(fail);render()}
-function add(){const i=document.getElementById('nm'),v=i.value.trim().slice(0,20);if(!v)return;
- if(mode=='local'){P.push({id:'p'+P.length,name:v});render()}
- else db.doc('players/'+me).set({name:v,n:0,ms:0}).then(()=>{joined=v;start('join')}).catch(fail)}
-const nameForm=label=>`<input id="nm" maxlength="20" placeholder="Player name" aria-label="Player name"><button data-a="add">${label}</button>`;
+const el=id=>document.getElementById(id),teamOf=p=>p.team||p.name,teams=()=>[...new Set(P.map(teamOf))],score=t=>Object.hasOwn(S.scores,t)?S.scores[t]:0;
+const save=p=>{const d={name:p.name,team:p.team,n:p.n,ms:p.ms};if(p.pick!=null)d.pick=p.pick;return db.doc('players/'+me).set(d).catch(fail)};
+function push(){S.msg=msg;render();if(mode=='host'){const v=JSON.parse(JSON.stringify(S));chain=chain.then(()=>db.doc('game/state').set(v)).catch(fail)}}
+function watchPlayers(){if(watching)return;watching=true;db.collection('players').onSnapshot(s=>{P=s.docs.map(d=>({id:d.id,...d.data()}));render()},fail)}
+function ask(){const r=S.round;if(!r)return;const pool=Q.map((q,i)=>i).filter(i=>(r.cat<0||Q[i][0]==r.cat)&&!S.used.includes(i));
+ if(!pool.length){S.round=null;msg='No questions left in that category.';return push()}
+ const qi=pool[Math.random()*pool.length|0];r.asked++;Object.assign(S,{n:Date.now(),qi,ord:[0,1,2,3].sort(()=>Math.random()-.5),wrong:[],tried:[],done:false,turn:'',bonus:bonusNext});bonusNext=false;S.used.push(qi);msg='';seen[S.n]=performance.now();push()}
+const queue=()=>S&&S.n?P.filter(p=>p.n===S.n&&!S.tried.includes(teamOf(p))).sort((a,b)=>a.ms-b.ms):[];
+// wrong answer or timeout: the whole team loses points and is out for this question
+function lose(p,why){const t=teamOf(p),pts=S.bonus?10:5;S.scores[t]=score(t)-pts;S.tried.push(t);S.turn='';const jokes=['Arre yaar! So close, yet so far.','Google Maps is also confused by that answer.','Confidence 100, accuracy 0!','Your geography teacher just felt a disturbance.','Picture abhi baaki hai, but your points are not.','Nice try! The buzzer was faster than the brain.','Even the auto driver would have known this one.','That answer took a wrong turn at the last signal.','Sharma ji ka beta would have got this.','Full marks for style, zero for the answer.','That guess went straight to the lost and found.','Kya logic tha, sir ji!','Even your teammates are pretending not to know you.','Buzz first, think later. Classic!','Atlas ne bhi haath jod liye.','Chai break needed: the brain is still loading.','Wrong answer, but what a brave one!','Your points just left on the local train.','Itna confidence kahan se laate ho?','The bonus of being wrong: now everyone remembers it.','Beta, tumse na ho payega. Just kidding, try the next one!','Your answer is still searching for the right state.','Wrong platform! The correct train left already.','So fast on the buzzer, so far from the truth.','Even the WhatsApp university disagrees.','That was less GK and more jugaad.','The pani puri wala says: think again.','Error 404: answer not found.','Mogambo khush nahi hua.','Your brain took a lunch break without telling you.','A bold guess. History will not record it.','Somewhere, your school teacher is shaking their head.','Close! If close means a thousand kilometres away.','Your team is now rethinking its choices.','That answer needs a software update.','Rickshaw meter down, points also down.','Wah! Wrong answer with full swag.','Ek number! Unfortunately, the wrong number.','Next time, ask your nani first.','The buzzer deserves a better answer than that.','Arre, map ulta pakda hai kya?','That answer needs a visa to enter this question.','Nice guess. Wrong planet.','Your confidence deserves its own award.','Even autocorrect could not fix that one.','Kahani mein twist: it was wrong.','The answer was right there, waving at you.','Signal lost between brain and mouth.','That was a googly, and you got bowled.','Clean bowled! Back to the pavilion.','Umpire says: not even close.','That shot went straight to the fielder.','Hit wicket! You did that to yourself.','No ball, no run, no points.','Third umpire also says no.','Filmy guess, flop result.','Interval ho gaya, answer abhi bhi nahi aaya.','That deserves a dramatic background score.','Retake! Director is not happy.','Box office verdict: flop.','Thoda zyada masala, thoda kam sahi.','That answer is half-cooked, like raw dosa batter.','Too much tadka, no dal.','Your answer has less substance than papdi.','Jalebi is straighter than that logic.','That one needs more time in the tandoor.','Sweet try, like a gulab jamun with no syrup.','Kya recipe thi! Sadly, the wrong dish.','Someone get this player a samosa for comfort.','Cutting chai lo, phir socho.','Your train of thought is running late.','Ticket checker says: wrong coach.','U-turn lijiye, galat raasta.','Traffic jam in the brain detected.','You missed the flight to the right answer.','Auto meter is faster than your guess is accurate.','Backbenchers are proud of you.','Homework nahi kiya tha, na?','Marks deducted, drama added.','Revision class starts Monday.','Teacher ne kaha: baith jao.','Out of syllabus? Sadly, no.','Your answer copied from the wrong neighbour.','Phone a friend next time. Oh wait, you cannot.','Buffering complete. Result: incorrect.','Network error between you and the truth.','Please restart your brain and try again.','OTP galat hai, dobara try karein.','Low battery: recharge your GK.','The universe said nope.','Shabash! For trying, not for answering.','Dil se diya, par galat diya.','Itni jaldi kya thi?','Slow and steady might have helped here.','Your fingers are faster than your facts.','Plot twist: guessing is not a strategy.','The other team is already smiling.','Silence... the sound of lost points.','Koi baat nahi, agli baar pakka!','All is well. Except that answer.'];
+ msg=p.name+' ('+t+') '+why+' −'+pts+'. 😄 '+jokes[(S.j=(S.j??(Math.random()*jokes.length|0))+1)%jokes.length];if(teams().every(x=>S.tried.includes(x)))S.done=true}
+function sync(){if(mode=='join'||!S||!S.n)return false;if(S.done){clearTimeout(timer);return false}
+ const q=queue(),p=q.find(x=>x.id===S.turn)||q[0],id=p?p.id:'',key=S.n+':'+id;
+ if(key!==armed){armed=key;clearTimeout(timer);if(id)timer=setTimeout(miss,mode=='host'?11500:10000)}
+ if(id!==S.turn){S.turn=id;push();return true}
+ if(mode=='host'&&p&&p.pick!=null){pick(p.pick);return true}return false}
+function miss(){const p=S.turn&&P.find(x=>x.id===S.turn);if(!p||S.done)return;lose(p,'ran out of time.');push()}
+function pick(i){const p=P.find(x=>x.id===S.turn);if(!p||S.done||S.wrong.includes(i)||S.tried.includes(teamOf(p)))return;clearTimeout(timer);
+ if(S.ord[i]==0){const t=teamOf(p),pts=S.bonus?20:10;S.scores[t]=score(t)+pts;S.done=true;msg=p.name+' ('+t+') got it! +'+pts}
+ else{S.wrong.push(i);lose(p,'is wrong.');if(S.wrong.length>2)S.done=true}push()}
+function answer(i){const p=P.find(p=>p.id===me);if(!p||S.turn!==me||p.pick!=null)return;p.pick=i;save(p);render()}
+function buzz(id){const p=P.find(p=>p.id===id);if(!S.n||S.done||!p||p.n===S.n||S.tried.includes(teamOf(p)))return;p.n=S.n;delete p.pick;p.ms=Math.round(performance.now()-seen[S.n]);if(mode=='join')save(p);render()}
+function start(m){mode=m;if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});S={n:0,used:[],scores:{},wrong:[],tried:[]};msg='';
+ if(m=='local')P=[];else watchPlayers();
+ if(m=='join')db.doc('game/state').onSnapshot(s=>{if(!s.exists)return;S=JSON.parse(JSON.stringify(s.data()));msg=S.msg||'';if(!seen[S.n])seen[S.n]=performance.now();render()},fail);
+ else if(m=='host')db.doc('game/state').get().then(s=>{if(s.exists)S=JSON.parse(JSON.stringify(s.data()));push()}).catch(fail);
+ render()}
+function add(){const v=el('nm').value.trim().slice(0,20);let t=el('tm').value.trim().slice(0,20);if(!v||!t){msg='Enter your name and team.';return render()}
+ t=teams().find(x=>x.toLowerCase()==t.toLowerCase())||t;msg='';
+ if(mode=='local'){P.push({id:'p'+P.length,name:v,team:t});el('nm').value='';render()}
+ else db.doc('players/'+me).set({name:v,team:t,n:0,ms:0}).then(()=>start('join')).catch(fail)}
+const form=label=>`<input id="nm" maxlength="20" placeholder="Player name" aria-label="Player name"><input id="tm" maxlength="20" placeholder="Team name" aria-label="Team name"><div>${teams().map(t=>`<button data-a="team" data-v="${esc(t)}">Join ${esc(t)}</button>`).join('')}</div><button data-a="add">${label}</button>`;
+function paint(h){const keep=['nm','tm'].map(id=>el(id)&&[id,el(id).value,document.activeElement===el(id)]);app.innerHTML=h;
+ keep.forEach(k=>{if(k&&el(k[0])){el(k[0]).value=k[1];if(k[2])el(k[0]).focus()}})}
+function controls(){const r=S.round,b=`<button data-a="bonus" class="${bonusNext?'turn':''}">Bonus next question: ${bonusNext?'ON (+20 / −10)':'off'}</button>`;
+ if(r&&r.asked<r.total)return `<p>${r.cat<0?'Mixed':C[r.cat]}: ${r.asked} of ${r.total} asked</p>${b}<button data-a="next">Next question</button><button data-a="end">End this category</button>`;
+ return `<p>Questions in the next category: <button data-a="count" data-v="-1" aria-label="Fewer">−</button> <b>${count}</b> <button data-a="count" data-v="1" aria-label="More">+</button></p>${b}<p>Choose a category:</p>`+['Mixed',...C].map((c,i)=>`<button data-a="round" data-v="${i-1}">${c}</button>`).join('')}
 function render(){
- if(!mode){app.innerHTML=`<p>First to buzz answers first. Get it wrong and the next buzzer gets a chance.</p>${db&&me?(owner?'<button data-a="host">Host: friends use their phones</button>':'<button data-a="enter">Join the game on my phone</button>'):''}<button data-a="local">Play on this one screen</button>`;return}
- if(mode=='enter'){app.innerHTML=nameForm('Join game')+`<p>${esc(msg)}</p>`;return}
- const old=document.getElementById('nm'),typed=old?old.value:'',focus=old&&document.activeElement===old;
- const host=mode!='join',order=queue(),first=order[0];let h='';
- const cats=host&&(!S.n||S.done)?`<p>Choose a category for the next question:</p><button data-a="ask" data-v="-1">Any</button>${C.map((c,i)=>`<button data-a="ask" data-v="${i}">${c}</button>`).join('')}`:'';
- if(S.n){const q=Q[S.qi];h+=`<p>${C[q[0]]}</p><h2>${q[1]}</h2>`+S.ord.map((o,i)=>`<button class="wide ${S.wrong.includes(i)?'bad':''} ${S.done&&o==0?'good':''}" data-a="pick" data-v="${i}" ${!host||!first||S.done||S.wrong.includes(i)?'disabled':''}>${q[2+o]}</button>`).join('');
-  if(!S.done)h+=first?`<p class="turn">${esc(first.name)}, your answer?${order[1]?' Next: '+order.slice(1).map(p=>esc(p.name)).join(', '):''}</p>`:'<p class="turn">Buzz now!</p>';
+ if(sync())return;
+ if(!mode){paint(`<p>Play in teams. Correct +10, wrong −5.</p>${db&&me?(owner?'<button data-a="host">Host: friends use their phones</button>':'<button data-a="enter">Join the game on my phone</button>'):''}<button data-a="local">Play on this one screen</button>`);return}
+ if(mode=='enter'){paint(form('Join game')+`<p>${esc(msg)}</p>`);return}
+ const host=mode!='join',order=queue(),first=S.turn?P.find(p=>p.id===S.turn):null,mine=P.find(p=>p.id===me),who=p=>esc(p.name+' ('+teamOf(p)+')');
+ if(first&&!began[S.n+':'+S.turn])began[S.n+':'+S.turn]=performance.now();
+ const can=first&&!S.done&&(mode=='local'||(mode=='join'&&first.id===me&&mine.pick==null)),out=p=>!S.n||S.done||p.n===S.n||S.tried.includes(teamOf(p));
+ let h='';
+ if(S.n){const q=Q[S.qi];h+=`<p>${C[q[0]]}${S.round?', question '+S.round.asked+' of '+S.round.total:''}</p>${S.bonus?'<p class="turn">Bonus question: +20 right, −10 wrong</p>':''}<h2>${q[1]}</h2>`+S.ord.map((o,i)=>`<button class="wide ${S.wrong.includes(i)?'bad':''} ${S.done&&o==0?'good':''}" data-a="pick" data-v="${i}" ${!can||S.wrong.includes(i)?'disabled':''}>${q[2+o]}</button>`).join('');
+  if(!S.done)h+=first?`<p class="turn">${first.id===me?'Your turn, tap your answer':who(first)+' is answering'}: <span id="left">10</span>s${order.length>1?'. Next: '+order.filter(p=>p.id!==first.id).map(who).join(', '):''}</p>`:'<p class="turn">Buzz now!</p>';
   if(host&&!S.done)h+='<button data-a="reveal">Nobody knows, show answer</button>'}
  else if(!host)h+='<p>You’re in. Waiting for the host’s question.</p>';
- h+=cats;h+=`<p role="status">${esc(msg)}</p>`;
- if(mode=='join'){const p=P.find(p=>p.id===me);if(!p)h+='<p>The host removed you. Reload to rejoin.</p>';else h+=`<button class="buzz big" data-b="${esc(me)}" ${!S.n||S.done||p.n===S.n?'disabled':''}>BUZZ</button>`}
- if(mode=='local')h+=P.map((p,i)=>`<button class="buzz" data-b="${p.id}" ${!S.n||S.done||p.n===S.n?'disabled':''}>${esc(p.name)}${i<9?'<br>key '+(i+1):''}</button>`).join('')+'<div>'+nameForm('Add player')+'</div>';
- h+='<h2>Scores</h2>'+(P.length?[...P].sort((a,b)=>(S.scores[b.id]||0)-(S.scores[a.id]||0)).map(p=>`<div>${esc(p.name)}: <b>${S.scores[p.id]||0}</b>${mode=='host'?` <button data-a="kick" data-v="${esc(p.id)}" aria-label="Remove player">×</button>`:''}</div>`).join(''):'<p>No players yet.</p>');
- app.innerHTML=h;const nm=document.getElementById('nm');if(nm){nm.value=typed;if(focus)nm.focus()}}
+ h+=`<p role="status">${esc(msg)}</p>`;
+ if(host&&(!S.n||S.done))h+=controls();
+ if(mode=='join')h+=mine?`<p>${who(mine)}</p><button class="buzz big" data-b="${esc(me)}" ${out(mine)?'disabled':''}>BUZZ</button>`:'<p>Connecting… If this stays, reload and join again.</p>';
+ if(mode=='local')h+=P.map((p,i)=>`<button class="buzz" data-b="${p.id}" ${out(p)?'disabled':''}>${esc(p.name)}${i<9?'<br>key '+(i+1):''}</button>`).join('')+'<div>'+form('Add player')+'</div>';
+ h+='<h2>Team scores</h2>'+(P.length?teams().sort((a,b)=>score(b)-score(a)).map(t=>`<p>${esc(t)}: <b>${score(t)}</b><br>${P.filter(p=>teamOf(p)===t).map(p=>esc(p.name)+(mode=='host'?` <button data-a="kick" data-v="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">×</button>`:'')).join(', ')}</p>`).join(''):'<p>No players yet.</p>');
+ paint(h)}
+setInterval(()=>{const e=el('left');if(e&&S)e.textContent=Math.max(0,Math.ceil(10-(performance.now()-began[S.n+':'+S.turn])/1000))},200);
 app.addEventListener('pointerdown',e=>{const b=e.target.closest('[data-b]');if(b&&!b.disabled)buzz(b.dataset.b)});
 app.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
  if(b.dataset.b){if(e.detail===0)buzz(b.dataset.b)}
- else if(a=='host'||a=='local')start(a);else if(a=='enter'){mode='enter';render()}else if(a=='add')add();
- else if(a=='ask')ask(+v);else if(a=='pick')pick(+v);else if(a=='reveal'){S.done=true;msg='';push()}else if(a=='kick')db.doc('players/'+v).delete().catch(fail)});
-addEventListener('keydown',e=>{if(e.target.id=='nm'){if(e.key=='Enter'){add();const i=document.getElementById('nm');if(i&&mode=='local')i.value=''}return}
+ else if(a=='host'||a=='local')start(a);else if(a=='enter'){mode='enter';watchPlayers();render()}else if(a=='add')add();else if(a=='team')el('tm').value=v;
+ else if(a=='count'){count=Math.min(10,Math.max(1,count+ +v));render()}else if(a=='bonus'){bonusNext=!bonusNext;render()}
+ else if(a=='round'){S.round={cat:+v,total:count,asked:0};ask()}else if(a=='next')ask();else if(a=='end'){S.round=null;push()}
+ else if(a=='pick')mode=='join'?answer(+v):pick(+v);else if(a=='reveal'){S.done=true;msg='';push()}else if(a=='kick')db.doc('players/'+v).delete().catch(fail)});
+addEventListener('keydown',e=>{if(e.target.id=='nm'||e.target.id=='tm'){if(e.key=='Enter')add();return}
  if(mode=='local'&&P[e.key-1]&&!e.repeat)buzz(P[e.key-1].id)});
 render();
 (async()=>{if(!window.claude)return;const d=await claude.use('db'),u=await claude.use('user');if(d&&u){me=await u.id();owner=await u.isOwner();db=d}if(!mode)render()})();
